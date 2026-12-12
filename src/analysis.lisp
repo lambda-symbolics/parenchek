@@ -153,6 +153,7 @@
         (column               1)
         (content-length       (length content))
         (stack                (make-array 32 :adjustable t :fill-pointer 0))
+        (depth                0)
         (issues               nil)
         (issue-count          0)
         (retained-issue-count 0)
@@ -198,7 +199,7 @@
                         :character delimiter-character
                         :line      delimiter-line
                         :column    delimiter-column))
-                   :opener             opener
+                   :opener             (when opener (copy-lisp-source-delimiter opener))
                    :expected-character expected-character)
                   issues)
                  (incf retained-issue-count)))
@@ -219,12 +220,17 @@
                                  (char= character #\;)
                                  (1+ offset))))))
 
-             (delimiter-at-current ()
-               "Return a delimiter record for the current source position."
-               (lisp-source-delimiter-create
-                :character (peek)
-                :line      line
-                :column    column))
+             (push-opener (character)
+               "Reuse one scratch delimiter per nesting level until the scan ends."
+               (if (= depth (length stack))
+                   (vector-push-extend
+                    (lisp-source-delimiter-create :character character :line line :column column)
+                    stack)
+                   (let ((slot (aref stack depth)))
+                     (setf (lisp-source-delimiter-character slot) character
+                           (lisp-source-delimiter-line slot)      line
+                           (lisp-source-delimiter-column slot)    column)))
+               (incf depth))
 
              (consume-line-comment ()
                "Advance to, but not through, the current line ending."
@@ -359,16 +365,16 @@
                  ((char= character #\;)
                   (consume-line-comment))
                  ((lisp-source-balance--opening-delimiter-p language character)
-                  (vector-push-extend (delimiter-at-current) stack)
+                  (push-opener character)
                   (advance-one))
                  ((lisp-source-balance--closing-delimiter-p language character)
-                  (if (zerop (fill-pointer stack))
+                  (if (zerop depth)
                       (record-issue
                        ':unexpected-close
                        :delimiter-character character
                        :delimiter-line      line
                        :delimiter-column    column)
-                      (let* ((opener (vector-pop stack))
+                      (let* ((opener (aref stack (decf depth)))
                              (expected
                                (lisp-source-balance--expected-closer
                                 (lisp-source-delimiter-character opener))))
@@ -385,7 +391,9 @@
                   (consume-constituents))
                  (t
                   (advance-one))))
-      (loop for opener across stack
+      ;; No further pushes can overwrite the openers retained at EOF.
+      (loop for index below depth
+            for opener = (aref stack index)
             do
                (record-issue
                 ':unclosed-open

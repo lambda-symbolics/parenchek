@@ -128,6 +128,19 @@
     #P"escaped.lisp"
     (format nil "(list foo~C( foo~C))" #\\ #\\))
    "Common Lisp single escapes hide delimiter characters in symbols")
+  (let* ((text   (format nil "[)~%~A~A{" (make-string 64 :initial-element #\()
+                         (make-string 64 :initial-element #\))))
+         (issues (lisp-source-balance-issues #P"reuse.clj" text))
+         (opener (lisp-source-balance-issue-opener (first issues)))
+         (last   (lisp-source-balance-issue-delimiter (second issues))))
+    (test-assert
+     (and (= 2 (length issues))
+          (char= #\[ (lisp-source-delimiter-character opener))
+          (= 1 (lisp-source-delimiter-line opener) (lisp-source-delimiter-column opener))
+          (char= #\{ (lisp-source-delimiter-character last))
+          (= 2 (lisp-source-delimiter-line last))
+          (= 129 (lisp-source-delimiter-column last)))
+     "A retained mismatch owns its opener across stack growth and reuse"))
   (dolist (text '("(abc#|x|)" "(|abc|#|x|)" "(a\\ #|x|)" "([#|x|)"
                   "(abc#|x| #| ) |#)" "(#| ( |#)" "(abc'#| ) |#x)"
                   "(#+#| ) |#feature x)" "(#1=#| ) |#(x) #1#)"))
