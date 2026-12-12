@@ -36,6 +36,13 @@ openers with one-based line and column locations.
  "(defun incomplete ()")
 #+END_SRC
 
+=common-lisp-delimiter-depths= takes Common Lisp source text, including incomplete
+input, and returns a vector indexed by zero-based character position. Each
+structural parenthesis has a zero-based nesting depth; other positions are =nil=.
+Matched parentheses have the same depth and an unexpected closer has depth zero.
+Pass =:whitespace-p t= for a second vector with a 1 at each reader whitespace
+character outside literals, escapes, and comments. The function does not read
+or evaluate forms.
 =lisp-paren-check-path= checks one recognized source file or recursively
 checks a directory. It returns two values: a success boolean and bounded
 model-facing text. =:readable-roots= may restrict canonical filesystem

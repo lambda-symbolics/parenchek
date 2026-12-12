@@ -4,6 +4,7 @@
   (:import-from #:serapeum
                 #:->)
   (:import-from #:parenchek
+                #:common-lisp-delimiter-depths
                 #:*lisp-source-balance-warning-character-limit*
                 #:*lisp-source-balance-warning-issue-limit*
                 #:*lisp-paren-check-after-directory-open-function*
@@ -71,21 +72,28 @@
 
 (-> test-common-lisp-delimiter-depths () null)
 (defun test-common-lisp-delimiter-depths ()
-  "Check layout positions in complete and partial Common Lisp source."
-  ;; Brackets mark structural parentheses in the fixture, unlike literal parentheses.
-  (dolist (case '(("[list \"(escaped \\\" quote )\" #\\( #\\) #\\Space]" (0 0))
-                  ("[list |(escaped\\|name)| foo\\(bar foo\\)bar]" (0 0))
-                  ("[foo#|bar| [baz]]" (0 1 1 0))
-                  ("[foo#\\a|(|]" (0 0))
-                  ("[#.#| (ignored) |#[error \"never read\"]]" (0 1 1 0))
-                  ("[#:foo#|(a)| #12=[x #12#]]" (0 1 1 0))
-                  ("[#[1 [2]] #2A[[3]]]" (0 1 2 2 1 1 2 2 1 0))
-                  ("[a #| ( #| ) |# ( |# [b]]" (0 1 1 0))
-                  ("][[]" (0 0 1 1))
-                  ("[a \"unterminated(" (0))
-                  ("[a |unterminated(" (0))
-                  ("[a #|unterminated(" (0))
-                  ("[a #\\" (0))))
+  "Check structural positions, nesting, and whitespace on complete and partial source."
+  ;; Brackets mark structural parentheses; literal parentheses do not contribute.
+  (dolist (case (list '("[list \"(escaped \\\" quote )\" #\\( #\\) #\\Space]" (0 0))
+                      '("[list |(escaped\\|name)| foo\\(bar foo\\)bar]" (0 0))
+                      '("[foo#|bar| [baz]]" (0 1 1 0))
+                      '("[foo#\\a|(|]" (0 0))
+                      (list (format nil "[#\\a~C|(| [b]]" #\Page) '(0 1 1 0))
+                      '("[#.#| (ignored) |#[error \"never read\"]]" (0 1 1 0))
+                      '("[#:foo#|(a)| #12=[x #12#]]" (0 1 1 0))
+                      '("[#[1 [2]] #2A[[3]]]" (0 1 2 2 1 1 2 2 1 0))
+                      '("[a #| ( #| ) |# ( |# [b]]" (0 1 1 0))
+                      (list (format nil "[a ; ( ignored~% [b]]") '(0 1 1 0))
+                      (list (format nil "#! /bin/lisp (~%[b]") '(0 0))
+                      '("[list \"\\\\\" [x]]" (0 1 1 0))
+                      '("[missing-package::x #.[error \"never read\"]]" (0 1 1 0))
+                      '("[[[[[[[[x]]]]]]]]" (0 1 2 3 4 5 6 7 7 6 5 4 3 2 1 0))
+                      '("][[" (0 0 1))
+                      '("][[]" (0 0 1 1))
+                      '("[a \"unterminated(" (0))
+                      '("[a |unterminated(" (0))
+                      '("[a #|unterminated(" (0))
+                      '("[a #\\" (0))))
     (destructuring-bind (marked depths) case
       (let* ((source   (substitute #\) #\] (substitute #\( #\[ marked)))
              (expected (make-array (length source) :initial-element nil)))
@@ -94,19 +102,22 @@
               when (find character "[]" :test #'char=)
                 do (setf (svref expected index) (pop depths)))
         (multiple-value-bind (actual whitespace)
-            (parenchek:common-lisp-delimiter-depths source)
+            (common-lisp-delimiter-depths source)
           (test-assert (and (equalp actual expected) (null whitespace))
                        (format nil "Structural depths and positions in ~S" source))))))
+  ;; The underscores stand for breakable spaces. The other spaces belong to
+  ;; literals, escaped symbols, single escapes, or comments.
   (let ((marked (format nil "(f_\"a b\"_|a b|_foo\\ bar_#\\ _#| a #| b |# c |#_x_; y z)~%_)")))
     (multiple-value-bind (depths whitespace)
-        (parenchek:common-lisp-delimiter-depths (substitute #\Space #\_ marked) :whitespace-p t)
+        (common-lisp-delimiter-depths (substitute #\Space #\_ marked) :whitespace-p t)
       (test-assert (and (eql (svref depths 0) 0)
+                        (null (svref depths (- (length marked) 4)))
                         (eql (svref depths (1- (length marked))) 0)
                         (= (length marked) (length whitespace))
                         (loop for character across marked
                               for bit across whitespace
                               always (eql bit (if (char= character #\_) 1 0))))
-                   "Only unprotected whitespace may be moved")))
+                   "Only unprotected whitespace may be moved.")))
   nil)
 
 (-> test-lisp-source-balance () null)
@@ -712,8 +723,8 @@
 (defun run-tests ()
   "Run Parenchek's tests and return true on success."
   (setf *test-count* 0)
-  (test-lisp-source-balance)
   (test-common-lisp-delimiter-depths)
+  (test-lisp-source-balance)
   (test-lisp-paren-check)
   (format t "~&~D Parenchek tests passed.~%" *test-count*)
   t)

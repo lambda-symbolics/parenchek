@@ -159,6 +159,8 @@
         (issues               nil)
         (issue-count          0)
         (retained-issue-count 0)
+        (common-lisp-p        (eq language ':common-lisp))
+        (token-p              nil)
         (in-string-p          nil)
         (string-escaped-p     nil)
         (in-escaped-symbol-p  nil)
@@ -250,25 +252,6 @@
                      do (advance-one))
                (advance-one))
 
-             (constituent-p (character)
-               "Recognize standard Common Lisp token constituents, including embedded sharps."
-               (and character
-                    (not (lisp-source-balance--whitespace-p character))
-                    (not (find character "()\";'`,|\\" :test #'char=))))
-
-             (consume-constituents ()
-               "Consume the rest of a Common Lisp token segment."
-               (loop while (constituent-p (peek))
-                     do (advance-one)))
-
-             (consume-dispatch-prefix ()
-               "Skip a Common Lisp dispatch prefix before another reader form."
-               (advance-one)
-               (loop while (and (peek) (digit-char-p (peek)))
-                     do (advance-one))
-               (when (and (peek) (find (peek) "+-.=#aAcCpPsS" :test #'char=))
-                 (advance-one)))
-
              (consume-character-token (prefix-length)
                "Consume one reader character literal after PREFIX-LENGTH characters."
                (advance prefix-length)
@@ -281,7 +264,26 @@
                                   (not
                                    (lisp-source-balance--reader-token-delimiter-p
                                     (peek))))
-                           do (advance-one)))))))
+                             do (advance-one))))))
+
+             (consume-common-lisp-dispatch ()
+               "Consume a # dispatch prefix, leaving an opening list for the main loop."
+               (advance-one)
+               (loop while (and (peek) (digit-char-p (peek) 10))
+                     do (advance-one))
+               (case (peek)
+                 (#\(
+                  nil)
+                 (#\|
+                  (setf block-comment-depth 1)
+                  (advance-one))
+                 (#\\
+                  (consume-character-token 1))
+                 (#\:
+                  (setf token-p t)
+                  (advance-one))
+                 (otherwise
+                  (advance-one)))))
       (loop while (< index content-length)
             for character = (peek)
             for next = (peek 1)
@@ -324,9 +326,7 @@
                      (advance-one))
                     ((char= character #\|)
                      (setf in-escaped-symbol-p nil)
-                     (advance-one)
-                     (when (eq language ':common-lisp)
-                       (consume-constituents)))
+                     (advance-one))
                     (t
                      (advance-one))))
                  ((and (zerop index)
@@ -335,7 +335,9 @@
                        (char= next #\!)
                        (not (and (eq language ':scheme) (scheme-case-directive-p))))
                   (consume-line-comment))
-                 ((and (lisp-source-balance--block-comments-p language)
+                 ((and common-lisp-p (not token-p) (char= character #\#))
+                  (consume-common-lisp-dispatch))
+                 ((and (eq language ':scheme)
                        (char= character #\#)
                        next
                        (char= next #\|))
@@ -346,17 +348,14 @@
                        next
                        (char= next #\;))
                   (advance 2))
-                 ((and (member language '(:common-lisp :scheme))
+                 ((and (eq language ':scheme)
                        (char= character #\#)
                        next
                        (char= next #\\))
                   (consume-character-token 2))
-                 ((and (eq language ':common-lisp)
-                       (char= character #\\))
-                  (advance 2)
-                  (consume-constituents))
-                 ((and (eq language ':common-lisp) (char= character #\#))
-                  (consume-dispatch-prefix))
+                 ((and common-lisp-p (char= character #\\))
+                  (setf token-p t)
+                  (advance 2))
                  ((and (eq language ':scheme)
                        (char= character #\\)
                        next
@@ -370,26 +369,31 @@
                        (char= character #\\))
                   (consume-character-token 1))
                  ((char= character #\")
-                  (setf in-string-p t)
+                  (setf in-string-p t token-p nil)
                   (advance-one))
                  ((and (lisp-source-balance--escaped-symbols-p language)
                        (char= character #\|))
-                  (setf in-escaped-symbol-p t)
+                  (setf in-escaped-symbol-p t token-p t)
                   (advance-one))
                  ((char= character #\;)
+                  (setf token-p nil)
                   (consume-line-comment))
-                 ((and whitespace (lisp-source-balance--whitespace-p character))
-                  (setf (sbit whitespace index) 1)
+                 ((lisp-source-balance--whitespace-p character)
+                  (setf token-p nil)
+                  (when whitespace
+                    (setf (sbit whitespace index) 1))
                   (advance-one))
-                 ((and (eq language ':common-lisp) (char= character #\,)
-                       next (find next "@." :test #'char=))
-                  (advance 2))
+                 ((and common-lisp-p (find character "'`," :test #'char=))
+                  (setf token-p nil)
+                  (advance (if (and (char= character #\,) next (find next "@." :test #'char=)) 2 1)))
                  ((lisp-source-balance--opening-delimiter-p language character)
+                  (setf token-p nil)
                   (when depths
                     (setf (svref depths index) depth))
                   (push-opener character)
                   (advance-one))
                  ((lisp-source-balance--closing-delimiter-p language character)
+                  (setf token-p nil)
                   (if (zerop depth)
                       (record-issue
                        ':unexpected-close
@@ -411,9 +415,8 @@
                   (when depths
                     (setf (svref depths index) depth))
                   (advance-one))
-                 ((and (eq language ':common-lisp) (constituent-p character))
-                  (consume-constituents))
                  (t
+                  (setf token-p t)
                   (advance-one))))
       ;; No further pushes can overwrite the openers retained at EOF.
       (loop for index below depth
