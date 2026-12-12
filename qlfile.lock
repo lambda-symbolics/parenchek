@@ -8,5 +8,5 @@
   :version "ql-2026-01-01"))
 ("ls-compat" .
  (:class qlot/source/git:source-git
-  :initargs (:remote-url "https://github.com/lambda-symbolics/ls-compat.git" :ref "52c959f2bc00adc30f2970c2fd2226bd0c01730d")
-  :version "git-52c959f2bc00adc30f2970c2fd2226bd0c01730d"))
+  :initargs (:remote-url "https://github.com/lambda-symbolics/ls-compat.git" :ref "2f4f0d33456d0de8cc9625fe41eb255fcef53386")
+  :version "git-2f4f0d33456d0de8cc9625fe41eb255fcef53386"))
