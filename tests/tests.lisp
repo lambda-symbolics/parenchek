@@ -159,6 +159,18 @@
       path
       (format nil "#!/usr/bin/env lisp (~%(list)"))
      "First-line Lisp-family script headers ignore delimiter characters"))
+  (dolist (text '("#!fold-case (define x 1" "#!no-fold-case(define x 1"))
+    (let ((issues (lisp-source-balance-issues #P"case.scm" text)))
+      (test-assert
+       (and (= 1 (length issues))
+            (eq ':unclosed-open (lisp-source-balance-issue-kind (first issues)))
+            (= (1+ (position #\( text))
+               (lisp-source-delimiter-column
+                (lisp-source-balance-issue-delimiter (first issues)))))
+       "Scheme case directives allow code on the same line")))
+  (test-assert
+   (lisp-source-balance-tests--balanced-p #P"script.scm" "#!fold-case-script (")
+   "A script name starting with a directive is not a directive")
   (test-assert
    (null
     (lisp-source-balance-issues

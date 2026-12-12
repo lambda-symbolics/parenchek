@@ -204,6 +204,16 @@
                   issues)
                  (incf retained-issue-count)))
 
+             (scheme-case-directive-p ()
+               "Recognize a leading Scheme case directive followed by a token boundary."
+               (loop for directive in '("#!fold-case" "#!no-fold-case")
+                     for end = (length directive)
+                     thereis (and (<= end content-length)
+                                  (string= directive content :end2 end)
+                                  (or (= end content-length)
+                                      (lisp-source-balance--reader-token-delimiter-p
+                                       (char content end))))))
+
              (scheme-inline-hex-escape-length ()
                "Return the current Scheme inline hex escape length, or NIL."
                (when (and (peek)
@@ -319,7 +329,8 @@
                  ((and (zerop index)
                        (char= character #\#)
                        next
-                       (char= next #\!))
+                       (char= next #\!)
+                       (not (and (eq language ':scheme) (scheme-case-directive-p))))
                   (consume-line-comment))
                  ((and (lisp-source-balance--block-comments-p language)
                        (char= character #\#)
