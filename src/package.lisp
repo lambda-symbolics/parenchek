@@ -32,6 +32,7 @@
    #:lisp-source-balance-issue-opener
    #:lisp-source-balance-issue-expected-character
    #:lisp-source-balance-language
+   #:common-lisp-delimiter-depths
    #:lisp-source-balance-issues
    #:lisp-source-balance-warning
    #:lisp-source-edit-result-content

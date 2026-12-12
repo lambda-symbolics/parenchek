@@ -137,9 +137,10 @@
   (not (null (member language '(:common-lisp :scheme)))))
 
 (-> lisp-source-balance--scan
-    (keyword string &key (:issue-limit (option (integer 0))))
+    (keyword string &key (:issue-limit (option (integer 0)))
+             (:depths (option simple-vector)) (:whitespace (option simple-bit-vector)))
     (values list (integer 0)))
-(defun lisp-source-balance--scan (language content &key issue-limit)
+(defun lisp-source-balance--scan (language content &key issue-limit depths whitespace)
   "Return retained unmatched delimiter issues and the total issue count.
 
   The scanner ignores delimiters in strings, line comments, nested block comments,
@@ -147,7 +148,8 @@
   directives, and language-specific character literals. Scheme #; and Clojure #_
   datum-discard markers do not suppress delimiter checking of what follows because
   the reader must still parse the discarded datum. ISSUE-LIMIT bounds retained
-  diagnostics without stopping analysis."
+  diagnostics without stopping analysis. Fill DEPTHS and WHITESPACE, when supplied,
+  with zero-based delimiter depths and a mask of unprotected reader whitespace."
   (let ((index                0)
         (line                 1)
         (column               1)
@@ -243,9 +245,10 @@
                (incf depth))
 
              (consume-line-comment ()
-               "Advance to, but not through, the current line ending."
+               "Advance through the line ending without marking it as whitespace."
                (loop while (and (peek) (not (char= (peek) #\Newline)))
-                     do (advance-one)))
+                     do (advance-one))
+               (advance-one))
 
              (constituent-p (character)
                "Recognize standard Common Lisp token constituents, including embedded sharps."
@@ -375,7 +378,15 @@
                   (advance-one))
                  ((char= character #\;)
                   (consume-line-comment))
+                 ((and whitespace (lisp-source-balance--whitespace-p character))
+                  (setf (sbit whitespace index) 1)
+                  (advance-one))
+                 ((and (eq language ':common-lisp) (char= character #\,)
+                       next (find next "@." :test #'char=))
+                  (advance 2))
                  ((lisp-source-balance--opening-delimiter-p language character)
+                  (when depths
+                    (setf (svref depths index) depth))
                   (push-opener character)
                   (advance-one))
                  ((lisp-source-balance--closing-delimiter-p language character)
@@ -397,6 +408,8 @@
                            :delimiter-column    column
                            :opener              opener
                            :expected-character  expected))))
+                  (when depths
+                    (setf (svref depths index) depth))
                   (advance-one))
                  ((and (eq language ':common-lisp) (constituent-p character))
                   (consume-constituents))
@@ -413,6 +426,24 @@
                 (lisp-source-balance--expected-closer
                  (lisp-source-delimiter-character opener))))
       (values (nreverse issues) issue-count))))
+
+(-> common-lisp-delimiter-depths
+    (string &key (:whitespace-p boolean)) (values simple-vector (option simple-bit-vector)))
+(defun common-lisp-delimiter-depths (source &key whitespace-p)
+  "Return structural parenthesis depths indexed by character position in SOURCE.
+
+Non-delimiter slots are NIL. An opener and its closer have the same zero-based
+nesting depth; unexpected closers have depth zero. Incomplete input is accepted.
+With WHITESPACE-P, return a second value with 1 at unprotected reader whitespace
+and 0 elsewhere; otherwise return NIL. Both vectors have the length of SOURCE."
+  (let ((depths     (make-array (length source) :initial-element nil))
+        (whitespace (when whitespace-p
+                      (make-array (length source) :element-type 'bit :initial-element 0))))
+    (lisp-source-balance--scan ':common-lisp source
+                              :issue-limit 0
+                              :depths      depths
+                              :whitespace  whitespace)
+    (values depths whitespace)))
 
 (-> lisp-source-balance-issues (pathname string) list)
 (defun lisp-source-balance-issues (path content)
