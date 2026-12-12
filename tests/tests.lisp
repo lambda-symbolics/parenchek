@@ -128,6 +128,18 @@
     #P"escaped.lisp"
     (format nil "(list foo~C( foo~C))" #\\ #\\))
    "Common Lisp single escapes hide delimiter characters in symbols")
+  (dolist (text '("(abc#|x|)" "(|abc|#|x|)" "(a\\ #|x|)" "([#|x|)"
+                  "(abc#|x| #| ) |#)" "(#| ( |#)" "(abc'#| ) |#x)"
+                  "(#+#| ) |#feature x)" "(#1=#| ) |#(x) #1#)"))
+    (test-assert (lisp-source-balance-tests--balanced-p #P"symbol.lisp" text)
+                 (format nil "Common Lisp sharp dispatch respects token boundaries in ~A" text)))
+  (let* ((issues (lisp-source-balance-issues #P"symbol.lisp" "(abc#|x|))"))
+         (issue  (first issues)))
+    (test-assert
+     (and (= 1 (length issues))
+          (eq (lisp-source-balance-issue-kind issue) ':unexpected-close)
+          (= 10 (lisp-source-delimiter-column (lisp-source-balance-issue-delimiter issue))))
+     "An embedded sharp does not hide a later extra closer"))
   (dolist (path '(#P"script.ros" #P"script.scm" #P"script.bb"))
     (test-assert
      (lisp-source-balance-tests--balanced-p

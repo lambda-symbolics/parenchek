@@ -231,6 +231,25 @@
                (loop while (and (peek) (not (char= (peek) #\Newline)))
                      do (advance-one)))
 
+             (constituent-p (character)
+               "Recognize standard Common Lisp token constituents, including embedded sharps."
+               (and character
+                    (not (lisp-source-balance--whitespace-p character))
+                    (not (find character "()\";'`,|\\" :test #'char=))))
+
+             (consume-constituents ()
+               "Consume the rest of a Common Lisp token segment."
+               (loop while (constituent-p (peek))
+                     do (advance-one)))
+
+             (consume-dispatch-prefix ()
+               "Skip a Common Lisp dispatch prefix before another reader form."
+               (advance-one)
+               (loop while (and (peek) (digit-char-p (peek)))
+                     do (advance-one))
+               (when (and (peek) (find (peek) "+-.=#aAcCpPsS" :test #'char=))
+                 (advance-one)))
+
              (consume-character-token (prefix-length)
                "Consume one reader character literal after PREFIX-LENGTH characters."
                (advance prefix-length)
@@ -286,7 +305,9 @@
                      (advance-one))
                     ((char= character #\|)
                      (setf in-escaped-symbol-p nil)
-                     (advance-one))
+                     (advance-one)
+                     (when (eq language ':common-lisp)
+                       (consume-constituents)))
                     (t
                      (advance-one))))
                  ((and (zerop index)
@@ -312,7 +333,10 @@
                   (consume-character-token 2))
                  ((and (eq language ':common-lisp)
                        (char= character #\\))
-                  (advance 2))
+                  (advance 2)
+                  (consume-constituents))
+                 ((and (eq language ':common-lisp) (char= character #\#))
+                  (consume-dispatch-prefix))
                  ((and (eq language ':scheme)
                        (char= character #\\)
                        next
@@ -357,6 +381,8 @@
                            :opener              opener
                            :expected-character  expected))))
                   (advance-one))
+                 ((and (eq language ':common-lisp) (constituent-p character))
+                  (consume-constituents))
                  (t
                   (advance-one))))
       (loop for opener across stack
